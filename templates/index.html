@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Q-Guardian Mission Control</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --bg: #0d1117; --panel: #161b22; --text: #c9d1d9;
+            --accent: #58a6ff; --danger: #f85149; --success: #2ea043;
+        }
+        body {
+            background-color: var(--bg); color: var(--text);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0; padding: 20px;
+        }
+        header {
+            display: flex; justify-content: space-between; align-items: center;
+            border-bottom: 1px solid #30363d; padding-bottom: 10px; margin-bottom: 20px;
+        }
+        .sys-stats { display: flex; gap: 20px; font-weight: bold; }
+        .grid-container {
+            display: grid;
+            grid-template-columns: 2fr 1fr;
+            grid-gap: 20px;
+        }
+        .panel {
+            background-color: var(--panel); border: 1px solid #30363d;
+            border-radius: 8px; padding: 15px;
+        }
+        .video-feed { width: 100%; border-radius: 4px; background: #000; min-height: 400px;}
+        
+        /* D-Pad Controls */
+        .d-pad {
+            display: grid; grid-template-columns: repeat(3, 1fr);
+            gap: 10px; max-width: 200px; margin: 20px auto;
+        }
+        .btn {
+            background-color: #21262d; border: 1px solid #30363d; color: var(--text);
+            padding: 15px; border-radius: 8px; font-size: 18px; font-weight: bold;
+            cursor: pointer; transition: 0.2s;
+        }
+        .btn:active { background-color: var(--accent); color: #fff; }
+        .btn-w { grid-column: 2; }
+        .btn-a { grid-column: 1; }
+        .btn-s { grid-column: 2; }
+        .btn-d { grid-column: 3; }
+        .btn-stop { grid-column: 1 / span 3; background-color: #490202; border-color: var(--danger);}
+        
+        .data-readout { font-size: 24px; color: var(--accent); font-family: monospace; }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h2>Q-Guardian Autonomous Surface Vehicle</h2>
+        <div class="sys-stats">
+            <div>CPU Temp: <span id="pi-temp" style="color: var(--success);">-- �C</span></div>
+            <div>Power Grid: <span id="batt-v" style="color: var(--danger);">-- V</span></div>
+        </div>
+    </header>
+    <div class="grid-container">
+        <div class="left-col">
+            <div class="panel">
+                <h3>Live Optical Cortex</h3>
+                <img src="/video_feed" class="video-feed" alt="Camera offline">
+            </div>
+            <div class="panel" style="margin-top: 20px;">
+                <h3>AS7265x Microplastic Vision Engine</h3>
+                <canvas id="specChart" height="80"></canvas>
+            </div>
+        </div>
+
+        <div class="right-col">
+            <div class="panel">
+                <h3>Inertial Measurement (MPU-6500)</h3>
+                <p>Pitch: <span class="data-readout" id="imu-pitch">0.00</span>�</p>
+                <p>Roll: <span class="data-readout" id="imu-roll">0.00</span>�</p>
+            </div>
+
+            <div class="panel" style="margin-top: 20px;">
+                <h3>Manual Override</h3>
+                <div class="d-pad">
+                    <button class="btn btn-w" onmousedown="sendCmd('W')" onmouseup="sendCmd('X')">W</button>
+                    <button class="btn btn-a" onmousedown="sendCmd('A')" onmouseup="sendCmd('X')">A</button>
+                    <button class="btn btn-s" onmousedown="sendCmd('S')" onmouseup="sendCmd('X')">S</button>
+                    <button class="btn btn-d" onmousedown="sendCmd('D')" onmouseup="sendCmd('X')">D</button>
+                    <button class="btn btn-stop" onclick="sendCmd('X')">EMERGENCY STOP (X)</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- 1. Drivetrain Controls ---
+        function sendCmd(cmd) {
+            fetch(`/action/${cmd}`).catch(err => console.error("Control Error:", err));
+        }
+
+        // --- 2. Chart.js Setup for Spectrometer ---
+        const ctx = document.getElementById('specChart').getContext('2d');
+        const specChart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'R', 'S', 'T', 'U', 'V', 'W'],
+                datasets: [{
+                    label: 'Spectral Intensity',
+                    data: new Array(18).fill(0),
+                    backgroundColor: '#58a6ff',
+                    borderWidth: 1
+                }]
+            },
+            options: { animation: false, scales: { y: { beginAtZero: true } } }
+        });
+
+        // --- 3. Telemetry Polling Loop ---
+        setInterval(() => {
+            // Fetch System Stats
+            fetch('/api/system').then(r => r.json()).then(data => {
+                if(data.pi_temp) document.getElementById('pi-temp').innerText = data.pi_temp + " �C";
+                if(data.battery_v) document.getElementById('batt-v').innerText = data.battery_v;
+            }).catch(() => {});
+
+            // Fetch IMU Data
+            fetch('/api/imu').then(r => r.json()).then(data => {
+                if(data.orientation) {
+                    document.getElementById('imu-pitch').innerText = data.orientation.pitch;
+                    document.getElementById('imu-roll').innerText = data.orientation.roll;
+                }
+            }).catch(() => {});
+
+            // Fetch Spectrometer Data
+            fetch('/api/spectrometer').then(r => r.json()).then(data => {
+                if(data.frequencies) {
+                    // Update Chart.js Data Array
+                    specChart.data.datasets[0].data = [
+                        data.frequencies.A, data.frequencies.B, data.frequencies.C,
+                        data.frequencies.D, data.frequencies.E, data.frequencies.F,
+                        data.frequencies.G, data.frequencies.H, data.frequencies.I,
+                        data.frequencies.J, data.frequencies.K, data.frequencies.L,
+                        data.frequencies.R, data.frequencies.S, data.frequencies.T,
+                        data.frequencies.U, data.frequencies.V, data.frequencies.W
+                    ];
+                    specChart.update();
+                }
+            }).catch(() => {});
+
+        }, 500); // Pull new data twice per second
+    </script>
+</body>
+</html>
